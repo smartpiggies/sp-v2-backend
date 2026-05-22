@@ -3,15 +3,15 @@ import {
   http,
   type PublicClient,
   type Log,
-  type DecodeEventLogReturnType,
   decodeEventLog,
-  getAbiItem,
+  toEventSelector,
+  type Chain,
 } from 'viem';
-import { polygon, arbitrum, base, mainnet } from 'viem/chains';
+import { arbitrum } from 'viem/chains';
 import { getDatabase } from '../db';
 import logger from '../lib/logger';
-import { getChainConfig } from '../lib/chains';
 import { getContractAddresses } from '../lib/contracts';
+import { getIndexerStartBlock } from '../lib/deployments';
 import {
   piggyFactoryAbi,
   piggyOptionAbi,
@@ -32,11 +32,8 @@ import type { Server as SocketIOServer } from 'socket.io';
 import type { ChainConfig } from '../lib/chains';
 import type { WatcherState } from './types';
 
-const viemChains: Record<number, typeof polygon> = {
-  137: polygon,
+const viemChains: Record<number, Chain> = {
   42161: arbitrum,
-  8453: base,
-  1: mainnet,
 };
 
 const allAbis = [
@@ -46,21 +43,6 @@ const allAbis = [
   oracleResolverAbi,
   oracleRegistryAbi,
 ];
-
-function getEventSignatures(): string[] {
-  const signatures: string[] = [];
-  for (const abi of allAbis) {
-    for (const item of abi) {
-      if (item.type === 'event') {
-        // Build topic0 from viem
-        const eventItem = getAbiItem({ abi: abi as readonly unknown[], name: item.name });
-        // We will use event name matching instead of topic0 for simplicity with viem
-      }
-    }
-  }
-  // Return empty since we will filter by contract addresses instead
-  return [];
-}
 
 export class ChainWatcher {
   private client: PublicClient;
@@ -75,7 +57,7 @@ export class ChainWatcher {
 
   constructor(private config: ChainConfig, io?: SocketIOServer) {
     this.client = createPublicClient({
-      chain: viemChains[config.id] || mainnet,
+      chain: viemChains[config.id] || arbitrum,
       transport: http(config.rpcUrl, { timeout: 30000, retryCount: 3 }),
     }) as PublicClient;
 
@@ -89,7 +71,12 @@ export class ChainWatcher {
 
     this.io = io;
     const addrs = getContractAddresses(config.id);
-    this.factoryAddress = addrs?.factory || '0x0000000000000000000000000000000000000000';
+    if (!addrs) {
+      throw new Error(`No contract registry configured for chain ${config.id}`);
+    }
+    this.factoryAddress = addrs.factory;
+    this.auctionManagerAddress = addrs.piggyCompanion.toLowerCase();
+    this.oracleResolverAddress = addrs.dataProvider.toLowerCase();
   }
 
   async start(startBlock?: number): Promise<void> {
@@ -100,24 +87,21 @@ export class ChainWatcher {
       .prepare('SELECT last_indexed_block FROM sync_state WHERE chain_id = ?')
       .get(this.config.id) as { last_indexed_block: number } | undefined;
 
-    let fromBlock = startBlock ?? row?.last_indexed_block ?? 0;
+    let fromBlock = startBlock ?? row?.last_indexed_block ?? getIndexerStartBlock(this.config.id);
 
-    if (fromBlock === 0) {
-      try {
-        fromBlock = Number(await this.client.getBlockNumber()) - 1000;
-        if (fromBlock < 0) fromBlock = 0;
-      } catch (e) {
-        logger.warn({ chainId: this.config.id, error: (e as Error).message }, 'Failed to get latest block, starting from 0');
-        fromBlock = 0;
-      }
+    if (fromBlock === 0 && !row) {
+      logger.warn(
+        { chainId: this.config.id },
+        'Starting indexer from genesis because START_BLOCK/ARBITRUM_V1_DEPLOYMENT_BLOCK is not configured'
+      );
     }
 
     this.state.lastIndexedBlock = fromBlock;
     this.state.isRunning = true;
 
-    // Resolve component addresses from factory
+    // Resolve component addresses from factory if V1 exposes them; otherwise keep registry values.
     try {
-      const [am, or, reg] = await Promise.all([
+      const [am, or] = await Promise.all([
         this.client.readContract({
           address: this.factoryAddress as `0x${string}`,
           abi: piggyFactoryAbi,
@@ -128,14 +112,9 @@ export class ChainWatcher {
           abi: piggyFactoryAbi,
           functionName: 'getOracleResolver',
         }).catch(() => undefined),
-        this.client.readContract({
-          address: this.factoryAddress as `0x${string}`,
-          abi: piggyFactoryAbi,
-          functionName: 'getOracleResolver',
-        }).catch(() => undefined),
       ]);
-      this.auctionManagerAddress = am ? (am as string).toLowerCase() : undefined;
-      this.oracleResolverAddress = or ? (or as string).toLowerCase() : undefined;
+      if (am) this.auctionManagerAddress = (am as string).toLowerCase();
+      if (or) this.oracleResolverAddress = (or as string).toLowerCase();
       // Oracle registry is not directly exposed; could be queried from resolver if needed
       logger.info(
         { chainId: this.config.id, auctionManager: this.auctionManagerAddress, oracleResolver: this.oracleResolverAddress },
@@ -200,19 +179,21 @@ export class ChainWatcher {
       const toBlock = BigInt(safeBlock);
 
       // Collect addresses to watch
-      const addresses: `0x${string}`[] = [this.factoryAddress as `0x${string}`];
+      const configuredAddresses = getContractAddresses(this.config.id)?.watchAddresses ?? [];
+      const addresses: `0x${string}`[] = [...configuredAddresses];
       if (this.auctionManagerAddress) addresses.push(this.auctionManagerAddress as `0x${string}`);
       if (this.oracleResolverAddress) addresses.push(this.oracleResolverAddress as `0x${string}`);
       for (const piggy of this.knownPiggies) {
         addresses.push(piggy as `0x${string}`);
       }
+      const uniqueAddresses = [...new Set(addresses.map((address) => address.toLowerCase() as `0x${string}`))];
 
       // Batch in chunks of 2000 blocks to avoid RPC limits
       const CHUNK = 2000;
       for (let start = Number(fromBlock); start <= Number(toBlock); start += CHUNK) {
         const end = Math.min(start + CHUNK - 1, Number(toBlock));
         const logs = await this.client.getLogs({
-          address: addresses,
+          address: uniqueAddresses,
           fromBlock: BigInt(start),
           toBlock: BigInt(end),
         });
@@ -289,7 +270,7 @@ export class ChainWatcher {
       eventName,
       contractAddress: address,
       args: decoded,
-      timestamp: Number((await this.client.getBlock({ blockNumber: log.blockNumber })).timestamp),
+      timestamp: Number((await this.client.getBlock({ blockNumber: log.blockNumber ?? undefined })).timestamp),
     };
 
     insertEvent(db, evt);
@@ -317,9 +298,7 @@ export class ChainWatcher {
     for (const item of abi) {
       if (item.type !== 'event') continue;
       try {
-        const hash = this.client.keccak256(
-          `${item.name}(${item.inputs.map((i: { type: string }) => i.type).join(',')})`
-        );
+        const hash = toEventSelector(`${item.name}(${item.inputs.map((i: { type: string }) => i.type).join(',')})`);
         if (hash === topic0) return item.name;
       } catch {
         // ignore

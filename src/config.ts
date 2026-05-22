@@ -6,15 +6,20 @@ dotenv.config();
 const configSchema = z.object({
   PORT: z.string().default('4000').transform(Number),
   DATABASE_PATH: z.string().default('./data/smartpiggies.db'),
-  POLYGON_RPC_URL: z.string().url().default('https://polygon-rpc.com'),
   ARBITRUM_RPC_URL: z.string().url().default('https://arb1.arbitrum.io/rpc'),
-  BASE_RPC_URL: z.string().url().default('https://mainnet.base.org'),
-  ETHEREUM_RPC_URL: z.string().url().default('https://eth.llamarpc.com'),
-  POLYGON_FACTORY_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).default('0x0000000000000000000000000000000000000000'),
-  ARBITRUM_FACTORY_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).default('0x0000000000000000000000000000000000000000'),
-  BASE_FACTORY_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).default('0x0000000000000000000000000000000000000000'),
-  ETHEREUM_FACTORY_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).default('0x0000000000000000000000000000000000000000'),
+  ENABLED_CHAINS: z.string().default('42161'),
+  START_BLOCK: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().regex(/^\d+$/).optional().transform((value) => value ? Number(value) : undefined)
+  ),
+  ARBITRUM_V1_DEPLOYMENT_BLOCK: z.string().regex(/^\d+$/).default('0').transform(Number),
   CHAIN_POLL_INTERVAL_MS: z.string().default('5000').transform(Number),
+  CORS_ORIGINS: z.string().default('https://smartpiggies.com,https://www.smartpiggies.com'),
+  SOCKET_ORIGINS: z.string().default('https://smartpiggies.com,https://www.smartpiggies.com'),
+  READ_ONLY_MODE: z.string().default('true').transform((value) => value !== 'false'),
+  WRITES_ENABLED: z.string().default('false').transform((value) => value === 'true'),
+  SETTLEMENT_ENABLED: z.string().default('false').transform((value) => value === 'true'),
+  ORACLE_FULFILLMENT_ENABLED: z.string().default('false').transform((value) => value === 'true'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 });
 

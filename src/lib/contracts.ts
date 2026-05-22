@@ -1,19 +1,29 @@
+import { getDeployment, type Address, type PriceResolverRegistry } from './deployments';
+
 export interface ContractAddresses {
-  factory: string;
+  factory: Address;
+  smartPiggies: Address;
+  piggyCompanion: Address;
+  truffleToken: Address;
+  dataProvider: Address;
+  priceResolvers: PriceResolverRegistry;
+  watchAddresses: Address[];
 }
 
 export const contractAddresses: Record<number, ContractAddresses> = {
-  1: {
-    factory: process.env.ETHEREUM_FACTORY_ADDRESS || '0x0000000000000000000000000000000000000000',
-  },
-  137: {
-    factory: process.env.POLYGON_FACTORY_ADDRESS || '0x0000000000000000000000000000000000000000',
-  },
   42161: {
-    factory: process.env.ARBITRUM_FACTORY_ADDRESS || '0x0000000000000000000000000000000000000000',
-  },
-  8453: {
-    factory: process.env.BASE_FACTORY_ADDRESS || '0x0000000000000000000000000000000000000000',
+    factory: getDeployment(42161)!.contracts.smartPiggies,
+    smartPiggies: getDeployment(42161)!.contracts.smartPiggies,
+    piggyCompanion: getDeployment(42161)!.contracts.piggyCompanion,
+    truffleToken: getDeployment(42161)!.contracts.truffleToken,
+    dataProvider: getDeployment(42161)!.contracts.dataProvider,
+    priceResolvers: getDeployment(42161)!.contracts.priceResolvers,
+    watchAddresses: [
+      getDeployment(42161)!.contracts.smartPiggies,
+      getDeployment(42161)!.contracts.piggyCompanion,
+      getDeployment(42161)!.contracts.dataProvider,
+      ...Object.values(getDeployment(42161)!.contracts.priceResolvers),
+    ],
   },
 };
 

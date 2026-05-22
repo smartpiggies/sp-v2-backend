@@ -15,6 +15,8 @@ export async function startAllWatchers(io?: SocketIOServer): Promise<void> {
   }
 }
 
+export const startChainWatchers = startAllWatchers;
+
 export function stopAllWatchers(): void {
   for (const [chainId, watcher] of watchers) {
     watcher.stop();

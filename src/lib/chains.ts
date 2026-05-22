@@ -1,3 +1,5 @@
+import { config } from '../config';
+
 export interface ChainConfig {
   id: number;
   name: string;
@@ -7,40 +9,24 @@ export interface ChainConfig {
   confirmations: number;
 }
 
-export const chains: ChainConfig[] = [
-  {
-    id: 1,
-    name: 'ethereum',
-    rpcUrl: process.env.ETHEREUM_RPC_URL || 'https://eth.llamarpc.com',
-    blockTimeMs: 12000,
-    pollIntervalMs: Number(process.env.CHAIN_POLL_INTERVAL_MS || 5000),
-    confirmations: 2,
-  },
-  {
-    id: 137,
-    name: 'polygon',
-    rpcUrl: process.env.POLYGON_RPC_URL || 'https://polygon-rpc.com',
-    blockTimeMs: 2000,
-    pollIntervalMs: Number(process.env.CHAIN_POLL_INTERVAL_MS || 5000),
-    confirmations: 10,
-  },
+const allChains: ChainConfig[] = [
   {
     id: 42161,
     name: 'arbitrum',
-    rpcUrl: process.env.ARBITRUM_RPC_URL || 'https://arb1.arbitrum.io/rpc',
+    rpcUrl: config.ARBITRUM_RPC_URL,
     blockTimeMs: 250,
-    pollIntervalMs: Number(process.env.CHAIN_POLL_INTERVAL_MS || 5000),
-    confirmations: 5,
-  },
-  {
-    id: 8453,
-    name: 'base',
-    rpcUrl: process.env.BASE_RPC_URL || 'https://mainnet.base.org',
-    blockTimeMs: 2000,
-    pollIntervalMs: Number(process.env.CHAIN_POLL_INTERVAL_MS || 5000),
+    pollIntervalMs: config.CHAIN_POLL_INTERVAL_MS,
     confirmations: 5,
   },
 ];
+
+const enabledChainIds = new Set(
+  config.ENABLED_CHAINS.split(',')
+    .map((id) => Number(id.trim()))
+    .filter((id) => Number.isInteger(id))
+);
+
+export const chains: ChainConfig[] = allChains.filter((chain) => enabledChainIds.has(chain.id));
 
 export function getChainConfig(chainId: number): ChainConfig | undefined {
   return chains.find((c) => c.id === chainId);

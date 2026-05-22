@@ -5,6 +5,8 @@ import { schema } from "./schema";
 import { migrations } from "./migrations";
 import { logger } from "../lib/logger";
 
+let database: Database.Database | undefined;
+
 export function initDb(dbPath: string): Database.Database {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new Database(dbPath);
@@ -30,5 +32,13 @@ export function initDb(dbPath: string): Database.Database {
   }
   logger.info("Migrations complete");
 
+  database = db;
   return db;
+}
+
+export function getDatabase(): Database.Database {
+  if (!database) {
+    throw new Error("Database has not been initialized");
+  }
+  return database;
 }
